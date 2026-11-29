@@ -272,3 +272,14 @@ Signature definitions update separately through `freshclam` at scan time (unless
 This repository is an adaptation of earlier community ClamAV Docker/scanner work, maintained here as a one-shot `clamdscan` container with Unraid-friendly deployment options. The upstream antivirus engine is the [ClamAV project](https://github.com/Cisco-Talos/clamav); this image is not an official ClamAV release.
 
 The repository's wrapper code is distributed under the [MIT License](https://github.com/bmartino1/clamav-alpine/blob/main/LICENSE). ClamAV and other bundled upstream software retain their own respective licenses.
+
+
+## Automated GHCR staging
+
+Monthly AMD64 builds run on the 28th at 10:27 UTC, on main pushes and manual requests. CI overrides CLAMAV_TAG with the official stable_base tag to follow the current stable engine; manual local builds retain the 1.4_base LTS default. Review the [official ClamAV lifecycle matrix](https://docs.clamav.net/faq/faq-eol.html) and configuration compatibility before promotion. ClamAV 1.4 LTS patch support ends August 15, 2027. The existing build-time FreshClam database seed and runtime updates remain unchanged. CI validates the engine, offline signature seed and a disposable clean file with no host mounts or network access during tests. GHCR latest and dev point to the same candidate. Docker Hub promotion remains manual.
+
+```bash
+docker pull ghcr.io/bmartino1/clamav-alpine:latest
+```
+
+See [GHCR maintenance](docs/GHCR.md) and [GHCR Compose example](compose.ghcr.yaml).

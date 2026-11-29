@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!build/
+!build/*.sh
+!build/clamd.conf
+!build/freshclam.conf

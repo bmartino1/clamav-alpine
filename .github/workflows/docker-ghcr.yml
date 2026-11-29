@@ -1,0 +1,154 @@
+name: ClamAV Alpine GHCR
+on:
+  schedule:
+    - cron: '27 10 28 * *'
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: clamav-alpine-ghcr
+  cancel-in-progress: false
+env:
+  IMAGE: ghcr.io/bmartino1/clamav-alpine
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      stamp: ${{ steps.meta.outputs.stamp }}
+      month: ${{ steps.meta.outputs.month }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - id: meta
+        run: |
+          echo "stamp=$(date -u +%Y.%m.%d-%H%M%SZ)-r${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "month=$(date -u +%Y.%m)" >> "$GITHUB_OUTPUT"
+      - name: Record upstream release policy
+        continue-on-error: true
+        run: |
+          mkdir -p evidence
+          curl -fsSL --retry 2 --max-time 60 https://docs.clamav.net/faq/faq-eol.html -o evidence/clamav-eol.html
+          curl -fsSL --retry 2 --max-time 60 https://api.github.com/repos/Cisco-Talos/clamav/releases/latest -o evidence/clamav-upstream-release.json
+          echo "::notice::Review official ClamAV lifecycle matrix; local 1.4 LTS engine patch support ends 2027-08-15. CI follows stable_base."
+      - name: Build fresh AMD64 candidate
+        env:
+          STAMP: ${{ steps.meta.outputs.stamp }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          {
+            date -u --iso-8601=seconds
+            docker buildx build --platform linux/amd64 --pull --no-cache --progress plain --load \
+              --build-arg CLAMAV_TAG=stable_base \
+              --label "org.opencontainers.image.created=$(date -u +%FT%TZ)" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "org.opencontainers.image.version=$STAMP" \
+              -t clamav-alpine:ci .
+            date -u --iso-8601=seconds
+          } 2>&1 | tee "evidence/build-amd64-$STAMP.log"
+      - name: Validate engine and offline signature seed
+        env:
+          STAMP: ${{ steps.meta.outputs.stamp }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint /bin/sh clamav-alpine:ci -ec '
+            clamscan --version
+            clamd --version
+            freshclam --version
+            apk list --installed
+            for script in /build/*.sh; do sh -n "$script"; done
+            ls -lh /build/clamav-db
+            test -s /build/clamav-db/main.cvd || test -s /build/clamav-db/main.cld
+            test -s /build/clamav-db/daily.cvd || test -s /build/clamav-db/daily.cld
+            for db in /build/clamav-db/*.cvd /build/clamav-db/*.cld; do
+              [ -f "$db" ] || continue
+              sigtool --info "$db"
+            done
+            printf "ClamAV CI clean file\n" > /tmp/ci-clean.txt
+            clamscan --database=/build/clamav-db /tmp/ci-clean.txt
+          ' 2>&1 | tee "evidence/versions-amd64-$STAMP.txt"
+      - name: Vulnerability report (advisory)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: clamav-alpine:ci
+          format: json
+          output: evidence/vulnerabilities.json
+          exit-code: '0'
+      - name: SBOM (advisory)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: clamav-alpine:ci
+          format: spdx-json
+          output: evidence/sbom.spdx.json
+          exit-code: '0'
+      - name: Save tested image for publishing
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: docker save clamav-alpine:ci | gzip > candidate.tar.gz
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: evidence-amd64-${{ steps.meta.outputs.stamp }}
+          path: evidence/
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: tested-image-${{ steps.meta.outputs.stamp }}
+          path: candidate.tar.gz
+          retention-days: 1
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      STAMP: ${{ needs.build.outputs.stamp }}
+      MONTH: ${{ needs.build.outputs.month }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: tested-image-${{ needs.build.outputs.stamp }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: evidence-amd64-${{ needs.build.outputs.stamp }}
+          path: evidence
+      - name: Publish tested AMD64 image
+        run: |
+          set -euo pipefail
+          docker load -i candidate.tar.gz
+          docker tag clamav-alpine:ci "$IMAGE:$STAMP"
+          docker push "$IMAGE:$STAMP"
+          docker buildx imagetools inspect "$IMAGE:$STAMP" | tee "evidence/image-digests-$STAMP.txt"
+          docker buildx imagetools create --prefer-index=false -t "$IMAGE:latest" -t "$IMAGE:dev" "$IMAGE:$STAMP"
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            docker buildx imagetools create --prefer-index=false -t "$IMAGE:$MONTH" "$IMAGE:$STAMP"
+            gh release create "build-$STAMP" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "ClamAV Alpine build $STAMP" \
+              --notes "Automated GHCR staging build: $IMAGE:$STAMP (linux/amd64). Source: $GITHUB_SHA. Build evidence attached." \
+              --latest=false evidence/*
+          fi
+      - name: Prune expired automated GHCR builds
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: python3 .github/scripts/prune-ghcr.py
