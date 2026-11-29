@@ -276,7 +276,7 @@ The repository's wrapper code is distributed under the [MIT License](https://git
 
 ## Automated GHCR staging
 
-Monthly AMD64 builds run on the 28th at 10:27 UTC, on main pushes and manual requests. CI overrides CLAMAV_TAG with the official stable_base tag to follow the current stable engine; manual local builds retain the 1.4_base LTS default. Review the [official ClamAV lifecycle matrix](https://docs.clamav.net/faq/faq-eol.html) and configuration compatibility before promotion. ClamAV 1.4 LTS patch support ends August 15, 2027. The existing build-time FreshClam database seed and runtime updates remain unchanged. CI validates the engine, offline signature seed and a disposable clean file with no host mounts or network access during tests. GHCR latest and dev point to the same candidate. Docker Hub promotion remains manual.
+Monthly AMD64 builds run on the 28th at 10:27 UTC, on main pushes and manual requests. CI and local builds both follow the Dockerfile's 1.4_base LTS tag. Move to a newer feature series only after ClamAV officially designates it LTS and compatibility has been reviewed. Review the [official ClamAV lifecycle matrix](https://docs.clamav.net/faq/faq-eol.html) and configuration compatibility before promotion. ClamAV 1.4 LTS patch support ends August 15, 2027. The existing build-time FreshClam database seed and runtime updates remain unchanged. CI validates the engine, offline signature seed and a disposable clean file with no host mounts or network access during tests. GHCR latest and dev point to the same candidate. Docker Hub promotion remains manual.
 
 ```bash
 docker pull ghcr.io/bmartino1/clamav-alpine:latest

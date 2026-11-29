@@ -36,7 +36,7 @@ jobs:
           mkdir -p evidence
           curl -fsSL --retry 2 --max-time 60 https://docs.clamav.net/faq/faq-eol.html -o evidence/clamav-eol.html
           curl -fsSL --retry 2 --max-time 60 https://api.github.com/repos/Cisco-Talos/clamav/releases/latest -o evidence/clamav-upstream-release.json
-          echo "::notice::Review official ClamAV lifecycle matrix; local 1.4 LTS engine patch support ends 2027-08-15. CI follows stable_base."
+          echo "::notice::Review official ClamAV lifecycle matrix; local 1.4 LTS engine patch support ends 2027-08-15. CI follows the Dockerfile LTS feature series."
       - name: Build fresh AMD64 candidate
         env:
           STAMP: ${{ steps.meta.outputs.stamp }}
@@ -46,7 +46,6 @@ jobs:
           {
             date -u --iso-8601=seconds
             docker buildx build --platform linux/amd64 --pull --no-cache --progress plain --load \
-              --build-arg CLAMAV_TAG=stable_base \
               --label "org.opencontainers.image.created=$(date -u +%FT%TZ)" \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
               --label "org.opencontainers.image.version=$STAMP" \
